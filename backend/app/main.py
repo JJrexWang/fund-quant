@@ -1,6 +1,7 @@
 import io, json, os, threading
 from datetime import datetime, date
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Header
+from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Optional
@@ -479,6 +480,19 @@ def agent_key_logs(user=Depends(current_user), db=Depends(get_db)):
     return [{"id": l.id, "key_name": l.key_name, "method": l.method, "path": l.path,
              "status": l.status, "at": str(l.created_at)}
             for l in db.query(ApiCallLog).order_by(ApiCallLog.id.desc()).limit(100).all()]
+
+# ---------- Agent 接入资料下载(Skill 说明 / CLI 工具) ----------
+ASSET_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+ASSET_FILES = {"SKILL.md": "text/markdown", "fundq.py": "text/x-python"}
+
+@app.get("/api/agent-assets/{name}")
+def agent_asset(name: str, user=Depends(current_user)):
+    if name not in ASSET_FILES:
+        raise HTTPException(404, "文件不存在")
+    path = os.path.join(ASSET_DIR, name)
+    if not os.path.exists(path):
+        raise HTTPException(404, "文件未打包进镜像")
+    return FileResponse(path, media_type=ASSET_FILES[name], filename=name)
 
 # ---------- Agent 调用审计中间件 ----------
 @app.middleware("http")

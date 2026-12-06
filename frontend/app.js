@@ -324,18 +324,36 @@ async function pageAgents(c){
     <div id="ak-new"></div>
   </div>
   <div class="panel"><h3>密钥列表</h3><div id="ak-list">加载中…</div></div>
-  <div class="panel"><h3>CLI 快速上手</h3>
-    <p class="hint">配套工具在代码仓库 <code>tools/fundq.py</code>（单文件、零依赖），配套技能在 <code>skills/fund-quant-cli/</code>，把这两样交给目标 Agent 即可。手动调用示例：</p>
-    <pre class="code">export FUNDQ_URL=${base}
-export FUNDQ_API_KEY=fqk_...        # 上面生成的密钥
-python3 fundq.py dashboard          # 仪表盘汇总(JSON)
-python3 fundq.py watch list         # 销售跟踪
-python3 fundq.py fund 000001        # 基金详情与指标
-python3 fundq.py screen results 3   # 某轮筛选结果
-python3 fundq.py watch refresh      # (write)刷新净值并触发达标判定</pre>
+  <div class="panel"><h3>CLI 与 Skill 下载 <span class="sub">把 Skill 说明和 CLI 工具交给目标 Agent，它自己就能接入</span></h3>
+    <p class="hint">接入三步：① 在上方生成一把 API Key（read 只读 / write 含写操作）；② 把 <b>SKILL.md</b> 全文发给目标 Agent（Muse / WorkBuddy 等），或让它下载 <b>fundq.py</b> CLI；③ Agent 按说明设好环境变量、跑 <code>fundq.py me</code> 自检通过即可用。两个文件也可从代码仓库获取：<code>skills/fund-quant-cli/SKILL.md</code>、<code>tools/fundq.py</code>。</p>
+    <div class="toolbar">
+      <button class="primary" onclick="dlAsset('SKILL.md')">⬇ 下载 Skill 说明（SKILL.md）</button>
+      <button onclick="dlAsset('fundq.py')">⬇ 下载 CLI 工具（fundq.py）</button>
+    </div>
+    <p class="hint">服务地址：外网 <code>https://fund.jjrex.duckdns.org:88</code>（随处可用） · 局域网 <code>http://192.168.99.3:18082</code>（Nas 本地，更快）。密钥在两个地址通用。</p>
+    <pre class="code">export FUNDQ_URL=https://fund.jjrex.duckdns.org:88
+export FUNDQ_API_KEY=（上方生成的密钥）
+python3 fundq.py me                 # 自检: 返回 role=agent 与 scopes 即成功</pre>
+    <p class="hint" style="margin-top:10px">命令速查（输出均为 JSON）</p>
+    <pre class="code">只读: dashboard 汇总 · watch list 销售跟踪 · alerts 达标提醒 · pool list 代销池
+      screen runs / screen results &lt;id&gt; 筛选结果 · fund &lt;代码&gt; 基金详情(净值/夏普/卡玛/回撤)
+      industry 申万行业 · system status 系统状态
+写(write档): watch add &lt;代码&gt; --date YYYY-MM-DD --nav &lt;销售日净值&gt; · watch refresh 刷新净值
+      watch rm &lt;id&gt; · alerts-contacted &lt;id&gt; · pool add &lt;代码...&gt; · pool import &lt;csv|xlsx&gt;
+      screen run [--regime 进攻|均衡|防御] · system run-job watch_update|market_regime|industry_sw</pre>
   </div>
   <div class="panel"><h3>调用审计 <span class="sub">最近 100 条</span></h3><div id="ak-logs">加载中…</div></div>`;
   renderAgentKeys();
+}
+async function dlAsset(name){
+  try{
+    const r = await fetch("/api/agent-assets/"+name, {headers: token? {"Authorization":"Bearer "+token} : {}});
+    if(!r.ok) throw new Error("HTTP "+r.status);
+    const b = await r.blob();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(b); a.download = name; a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
+  }catch(e){ toast("下载失败: "+e.message); }
 }
 async function renderAgentKeys(){
   const keys = await api("/agent-keys");

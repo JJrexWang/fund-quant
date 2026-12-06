@@ -5,8 +5,8 @@
 单文件、零依赖(仅 Python 标准库)。输出统一为 JSON,便于 Agent 解析。
 
 配置(环境变量):
-  FUNDQ_URL      服务地址, 默认 http://192.168.99.4:18082(局域网);
-                 外网可用 https://fund.jjrex.duckdns.org:88 (Lucky 反代, 认证已关, 密钥直达)。
+  FUNDQ_URL      服务地址, 默认 https://fund.jjrex.duckdns.org:88(外网, Lucky 反代直达);
+                 局域网内可用 http://192.168.99.3:18082 (Nas 本地, 更快)。
   FUNDQ_API_KEY  管理后台「Agent 接入」页生成的密钥(fqk_ 开头)
                  read  = 只读查询; write = 含写操作
 
@@ -35,7 +35,7 @@
 """
 import argparse, json, os, sys, urllib.request, urllib.error
 
-BASE = os.getenv("FUNDQ_URL", "http://192.168.99.4:18082").rstrip("/")
+BASE = os.getenv("FUNDQ_URL", "https://fund.jjrex.duckdns.org:88").rstrip("/")
 KEY = os.getenv("FUNDQ_API_KEY", "")
 
 
