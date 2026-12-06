@@ -1,7 +1,7 @@
 import io, json, os, threading
 from datetime import datetime, date
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Header
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Optional
@@ -228,6 +228,76 @@ def _week_ret(db, w: WatchRecord):
 def list_watch(user=Depends(current_user), db=Depends(get_db)):
     need(user, "read")
     return [watch_out(w, _week_ret(db, w)) for w in db.query(WatchRecord).order_by(WatchRecord.id).all()]
+
+# ---------- 销售跟踪导出(列可配置, xlsx / html) ----------
+WATCH_EXPORT_FIELDS = [
+    ("fund_code", "基金代码"), ("fund_name", "基金名称"), ("sale_date", "销售日期"),
+    ("sale_nav", "销售日净值"), ("latest_date", "最新净值日期"), ("latest_nav", "最新净值"),
+    ("latest_cum_nav", "累计净值"), ("daily_pct", "日涨幅%"), ("week_ret_pct", "上周收益率%"),
+    ("ret_pct", "收益率%"), ("target_pct", "目标%"), ("status", "状态"),
+    ("manager", "理财经理"), ("note", "备注"),
+]
+STATUS_CN = {"tracking": "跟踪中", "hit": "已达目标", "warn_down": "回撤预警"}
+NAV_KEYS = {"sale_nav", "latest_nav", "latest_cum_nav"}
+PCT_KEYS = {"daily_pct", "week_ret_pct", "ret_pct", "target_pct"}
+
+@app.get("/api/watch/export")
+def export_watch(format: str = "xlsx", cols: str = "", user=Depends(current_user), db=Depends(get_db)):
+    need(user, "read")
+    rows = [watch_out(w, _week_ret(db, w)) for w in db.query(WatchRecord).order_by(WatchRecord.id).all()]
+    want = [c.strip() for c in cols.split(",") if c.strip()]
+    fields = [(k, lbl) for k, lbl in WATCH_EXPORT_FIELDS if not want or k in want]
+    if not fields:
+        raise HTTPException(400, "至少选择一列")
+    def val(r, k):
+        v = r.get(k)
+        if v is None:
+            return ""
+        if k == "status":
+            return STATUS_CN.get(v, v)
+        if k in NAV_KEYS:
+            return round(float(v), 4)
+        if k in PCT_KEYS:
+            return round(float(v), 2)
+        return v
+    ts = datetime.now().strftime("%Y%m%d%H%M")
+    if format == "html":
+        import html as htmlmod
+        head = "".join(f"<th>{lbl}</th>" for _, lbl in fields)
+        trs = ""
+        for r in rows:
+            tds = ""
+            for k, _ in fields:
+                v = val(r, k)
+                if k in PCT_KEYS and isinstance(v, (int, float)):
+                    cls = "up" if v > 0 else ("down" if v < 0 else "")
+                    tds += f'<td class="{cls}">{"+" if v > 0 else ""}{v:.2f}%</td>'
+                else:
+                    tds += f"<td>{htmlmod.escape(str(v))}</td>"
+            trs += f"<tr>{tds}</tr>"
+        page = f"""<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8"><title>销售跟踪导出</title>
+<style>body{{font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;margin:32px;color:#1c1c1e}}
+h1{{font-size:20px}}p{{color:#666;font-size:13px}}table{{border-collapse:collapse;width:100%;font-size:13px}}
+th,td{{border:1px solid #d9d9de;padding:7px 10px;text-align:left;white-space:nowrap}}
+th{{background:#f2f2f7}}.up{{color:#d70015}}.down{{color:#0a8a3a}}</style></head><body>
+<h1>基金销售跟踪</h1><p>导出时间 {datetime.now().strftime("%Y-%m-%d %H:%M")} · 共 {len(rows)} 条 · 上周收益率=最新净值较7天前净值(滚动7日) · 内部研究与销售辅助, 不承诺收益</p>
+<table><tr>{head}</tr>{trs}</table></body></html>"""
+        return Response(page, media_type="text/html; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="watch-export-{ts}.html"'})
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill, Alignment
+    wb = openpyxl.Workbook(); ws = wb.active; ws.title = "销售跟踪"
+    ws.append([lbl for _, lbl in fields])
+    for cell in ws[1]:
+        cell.font = Font(bold=True); cell.fill = PatternFill("solid", fgColor="F2F2F7")
+    for r in rows:
+        ws.append([val(r, k) for k, _ in fields])
+    for col in ws.columns:
+        ws.column_dimensions[col[0].column_letter].width = max(11, min(26, max(len(str(c.value or "")) for c in col) * 1.9 + 4))
+    bio = io.BytesIO(); wb.save(bio)
+    return Response(bio.getvalue(),
+                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="watch-export-{ts}.xlsx"'})
 
 @app.post("/api/watch")
 def add_watch(body: WatchIn, user=Depends(current_user), db=Depends(get_db)):

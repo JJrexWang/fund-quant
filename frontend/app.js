@@ -121,6 +121,7 @@ async function pageWatch(c){
     <div class="toolbar">
       <button class="primary" onclick="openWatchModal()">+ 新增记录</button>
       <button id="w-update">⟳ 立即更新净值</button>
+      <button onclick="openExportModal()">⤓ 导出</button>
       <select id="w-filter"><option value="">全部状态</option><option value="hit">只看达标</option><option value="warn_down">只看回撤预警</option><option value="tracking">跟踪中</option></select>
       <span class="sp"></span><span class="hint">每个交易日 21:35 自动更新；QDII 净值 T+2 属正常</span>
     </div>
@@ -173,6 +174,36 @@ function openWatchModal(w){
 function closeModal(){ $("#modal-bg").style.display="none"; }
 $("#modal-bg").addEventListener("click", e=>{ if(e.target.id==="modal-bg") closeModal(); });
 async function delWatch(id){ if(!confirm("删除这条跟踪记录？")) return; await api("/watch/"+id,{method:"DELETE"}); watchData = await api("/watch"); renderWatch(); }
+// ---------- 销售跟踪导出(列可勾选, xlsx/html) ----------
+const EXPORT_FIELDS = [["fund_code","基金代码"],["fund_name","基金名称"],["sale_date","销售日期"],["sale_nav","销售日净值"],["latest_date","最新净值日期"],["latest_nav","最新净值"],["latest_cum_nav","累计净值"],["daily_pct","日涨幅"],["week_ret_pct","上周收益率"],["ret_pct","收益率"],["target_pct","目标"],["status","状态"],["manager","理财经理"],["note","备注"]];
+function openExportModal(){
+  const m = $("#modal");
+  m.innerHTML = `<h3>导出销售跟踪</h3>
+    <p class="hint">勾选要导出的列（默认全部），选择格式后点导出。导出的是当前全部跟踪记录。</p>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;margin:10px 0">
+      ${EXPORT_FIELDS.map(([k,l])=>`<label><input type="checkbox" class="exp-col" value="${k}" checked> ${l}</label>`).join("")}
+    </div>
+    <div class="f"><label>格式</label>
+      <label><input type="radio" name="exp-fmt" value="xlsx" checked> Excel (.xlsx)</label>
+      <label style="margin-left:14px"><input type="radio" name="exp-fmt" value="html"> HTML 网页</label>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end"><button onclick="closeModal()">取消</button><button class="primary" id="exp-go">导出</button></div>`;
+  $("#modal-bg").style.display="flex";
+  $("#exp-go").onclick = async ()=>{
+    const cols = [...document.querySelectorAll(".exp-col:checked")].map(x=>x.value);
+    if(!cols.length){ toast("至少勾选一列"); return; }
+    const fmt = document.querySelector("input[name=exp-fmt]:checked").value;
+    try{
+      const r = await fetch(`/api/watch/export?format=${fmt}&cols=${cols.join(",")}`, {headers:{"Authorization":"Bearer "+token}});
+      if(!r.ok) throw new Error("HTTP "+r.status);
+      const b = await r.blob();
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(b); a.download = "watch-export."+fmt; a.click();
+      setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
+      closeModal(); toast("已导出");
+    }catch(e){ toast("导出失败: "+e.message); }
+  };
+}
 // ---------- 代销筛选 ----------
 async function pageScreening(c){
   c.innerHTML = `
