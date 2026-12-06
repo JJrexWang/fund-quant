@@ -66,6 +66,23 @@ def update_watchlist():
                 exist = db.query(NavHistory).filter_by(fund_code=rec.fund_code, date=ldate).first()
                 if not exist:
                     db.add(NavHistory(fund_code=rec.fund_code, date=ldate, unit_nav=nav, cum_nav=cum, daily_pct=dpct))
+                # 上周收益率锚点回填: 7天前尚无历史点时, 从东财走势补近30天(失败不影响主流程)
+                try:
+                    from datetime import timedelta
+                    anchor = ldate - timedelta(days=7)
+                    has_anchor = db.query(NavHistory).filter(
+                        NavHistory.fund_code == rec.fund_code, NavHistory.date <= anchor).first()
+                    if not has_anchor:
+                        _, hist = sources.em_fund_history(rec.fund_code)
+                        cutoff = ldate - timedelta(days=30)
+                        have = {r.date for r in db.query(NavHistory).filter_by(fund_code=rec.fund_code).all()}
+                        have.add(ldate)  # 本轮刚落的最新点尚未入库, 防唯一约束冲突
+                        for hd, hnav in hist:
+                            if hd >= cutoff and hd not in have:
+                                db.add(NavHistory(fund_code=rec.fund_code, date=hd, unit_nav=hnav))
+                                have.add(hd)
+                except Exception:
+                    pass
                 if rec.status == "hit":
                     already = db.query(Alert).filter_by(watch_id=rec.id, triggered_date=ldate).first()
                     if not already:
