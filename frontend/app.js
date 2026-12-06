@@ -138,11 +138,12 @@ async function pageWatch(c){
 function renderWatch(){
   const f = $("#w-filter").value;
   const rows = watchData.filter(w=>!f||w.status===f);
-  $("#w-table").innerHTML = `<tr><th>代码</th><th>基金名称</th><th>销售日期</th><th>销售日净值</th><th>最新净值日期</th><th>最新净值</th><th>日涨幅</th><th>收益率</th><th>目标</th><th>状态</th><th>理财经理</th><th>备注</th><th>操作</th></tr>` +
+  $("#w-table").innerHTML = `<tr><th>代码</th><th>基金名称</th><th>销售日期</th><th>销售日净值</th><th>最新净值日期</th><th>最新净值</th><th>日涨幅</th><th>上周收益率</th><th>收益率</th><th>目标</th><th>状态</th><th>理财经理</th><th>备注</th><th>操作</th></tr>` +
     rows.map(w=>`<tr class="${w.status==='hit'?'hit':''}">
       <td><a href="#/fund/${w.fund_code}"><b>${w.fund_code}</b></a></td><td>${w.fund_name||""}</td><td>${w.sale_date}</td>
       <td>${fmt(w.sale_nav,4)}</td><td>${w.latest_date||"—"}</td><td>${fmt(w.latest_nav,4)}</td>
       <td class="${cls(w.daily_pct)}">${pct(w.daily_pct)}</td>
+      <td class="${cls(w.week_ret_pct)}">${w.week_ret_pct==null?"—":pct(w.week_ret_pct)}</td>
       <td class="${cls(w.ret_pct)}"><b>${pct(w.ret_pct)}</b></td><td>${fmt(w.target_pct,1)}%</td>
       <td>${w.status==='hit'?'<span class="tag red">🔴 已达目标</span>':w.status==='warn_down'?'<span class="tag amber">回撤预警</span>':'<span class="tag">跟踪中</span>'}</td>
       <td>${w.manager||""}</td><td>${w.note||""}</td>

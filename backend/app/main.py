@@ -205,16 +205,29 @@ class WatchIn(BaseModel):
     manager: Optional[str] = ""
     note: Optional[str] = ""
 
-def watch_out(w: WatchRecord):
+def watch_out(w: WatchRecord, week_ret=None):
     return {"id": w.id, "fund_code": w.fund_code, "fund_name": w.fund_name, "sale_date": str(w.sale_date),
             "sale_nav": w.sale_nav, "target_pct": w.target_pct, "manager": w.manager, "note": w.note,
             "latest_date": str(w.latest_date) if w.latest_date else None, "latest_nav": w.latest_nav,
-            "latest_cum_nav": w.latest_cum_nav, "daily_pct": w.daily_pct, "ret_pct": w.ret_pct, "status": w.status}
+            "latest_cum_nav": w.latest_cum_nav, "daily_pct": w.daily_pct, "ret_pct": w.ret_pct, "status": w.status,
+            "week_ret_pct": week_ret}
+
+def _week_ret(db, w: WatchRecord):
+    """上周收益率(滚动7日): 最新净值 vs 7天前最近一个净值日的单位净值; 历史不足返回 None"""
+    if not w.latest_date or not w.latest_nav:
+        return None
+    from datetime import timedelta
+    anchor = w.latest_date - timedelta(days=7)
+    row = (db.query(NavHistory).filter(NavHistory.fund_code == w.fund_code, NavHistory.date <= anchor)
+           .order_by(NavHistory.date.desc()).first())
+    if not row or not row.unit_nav:
+        return None
+    return (w.latest_nav / row.unit_nav - 1) * 100
 
 @app.get("/api/watch")
 def list_watch(user=Depends(current_user), db=Depends(get_db)):
     need(user, "read")
-    return [watch_out(w) for w in db.query(WatchRecord).order_by(WatchRecord.id).all()]
+    return [watch_out(w, _week_ret(db, w)) for w in db.query(WatchRecord).order_by(WatchRecord.id).all()]
 
 @app.post("/api/watch")
 def add_watch(body: WatchIn, user=Depends(current_user), db=Depends(get_db)):

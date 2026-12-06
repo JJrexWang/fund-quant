@@ -141,3 +141,9 @@ body.sb-collapsed .foot-btns{flex-direction:column}
 /* Agent 接入页: 代码块 */
 pre.code{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);border-radius:8px;padding:12px 14px;overflow-x:auto;font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:12px;line-height:1.65}
 code{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.92em}
+
+/* 销售跟踪表: 操作列固定在右侧, 横向滚动时始终可见 */
+#w-table th:last-child,#w-table td:last-child{position:sticky;right:0;background:var(--mid);box-shadow:-10px 0 14px -10px rgba(0,0,0,.65);z-index:2}
+#w-table tr.hit td:last-child{background:#4a3030}
+#w-table tr:hover td:last-child{background:var(--light)}
+#w-table tr.hit:hover td:last-child{background:#553636}
