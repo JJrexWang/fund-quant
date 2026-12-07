@@ -7,4 +7,6 @@ COPY backend/app/ /app/
 COPY frontend/ /app/frontend/
 COPY tools/fundq.py /app/assets/fundq.py
 COPY skills/fund-quant-cli/SKILL.md /app/assets/SKILL.md
+COPY docker-compose.yml /app/assets/deploy/docker-compose.yml
+COPY nginx.conf /app/assets/deploy/nginx.conf
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

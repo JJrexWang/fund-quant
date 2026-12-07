@@ -25,6 +25,11 @@ def screening():
     try: jobmod.run_screening()
     except Exception: pass
 
+@sched.scheduled_job("cron", hour=2, minute=30, id="backup")
+def backup_job():
+    try: jobmod.scheduled_backup()
+    except Exception: pass
+
 def _startup():
     time.sleep(20)
     for fn in (jobmod.update_market_regime, jobmod.update_watchlist, jobmod.update_industry):

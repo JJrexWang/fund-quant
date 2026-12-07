@@ -199,15 +199,16 @@ def dashboard(user=Depends(current_user), db=Depends(get_db)):
 class WatchIn(BaseModel):
     fund_code: str
     fund_name: Optional[str] = ""
-    sale_date: str
-    sale_nav: float
+    sale_date: Optional[str] = None   # 缺省=今天
+    sale_nav: Optional[float] = None  # 缺省=None: 待对齐, 更新净值时按销售日自动匹配
     target_pct: Optional[float] = 5.0
     manager: Optional[str] = ""
     note: Optional[str] = ""
 
 def watch_out(w: WatchRecord, week_ret=None):
     return {"id": w.id, "fund_code": w.fund_code, "fund_name": w.fund_name, "sale_date": str(w.sale_date),
-            "sale_nav": w.sale_nav, "target_pct": w.target_pct, "manager": w.manager, "note": w.note,
+            "sale_nav": w.sale_nav if w.sale_nav else None, "pending_align": not bool(w.sale_nav),
+            "target_pct": w.target_pct, "manager": w.manager, "note": w.note,
             "latest_date": str(w.latest_date) if w.latest_date else None, "latest_nav": w.latest_nav,
             "latest_cum_nav": w.latest_cum_nav, "daily_pct": w.daily_pct, "ret_pct": w.ret_pct, "status": w.status,
             "week_ret_pct": week_ret}
@@ -237,7 +238,7 @@ WATCH_EXPORT_FIELDS = [
     ("ret_pct", "收益率%"), ("target_pct", "目标%"), ("status", "状态"),
     ("manager", "理财经理"), ("note", "备注"),
 ]
-STATUS_CN = {"tracking": "跟踪中", "hit": "已达目标", "warn_down": "回撤预警"}
+STATUS_CN = {"tracking": "跟踪中", "hit": "已达目标", "warn_down": "回撤预警", "pending": "待对齐"}
 NAV_KEYS = {"sale_nav", "latest_nav", "latest_cum_nav"}
 PCT_KEYS = {"daily_pct", "week_ret_pct", "ret_pct", "target_pct"}
 
@@ -307,9 +308,13 @@ def add_watch(body: WatchIn, user=Depends(current_user), db=Depends(get_db)):
     if not name:
         try: name = sources.em_fund_name(code)
         except Exception: name = ""
+    sale_date = (datetime.strptime(body.sale_date, "%Y-%m-%d").date() if body.sale_date
+                 else datetime.now().date())
     w = WatchRecord(owner=user["username"], fund_code=code, fund_name=name,
-                    sale_date=datetime.strptime(body.sale_date, "%Y-%m-%d").date(),
-                    sale_nav=body.sale_nav, target_pct=body.target_pct or 5.0,
+                    sale_date=sale_date,
+                    sale_nav=body.sale_nav or 0.0,  # 0=待对齐(更新时按销售日净值自动匹配)
+                    status="pending" if not body.sale_nav else "tracking",
+                    target_pct=body.target_pct or 5.0,
                     manager=body.manager or "", note=body.note or "")
     db.add(w); db.commit(); db.refresh(w)
     return watch_out(w)
@@ -319,10 +324,15 @@ def edit_watch(wid: int, body: WatchIn, user=Depends(current_user), db=Depends(g
     need(user, "write")
     w = db.get(WatchRecord, wid)
     if not w: raise HTTPException(404, "记录不存在")
-    w.sale_date = datetime.strptime(body.sale_date, "%Y-%m-%d").date()
-    w.sale_nav = body.sale_nav; w.target_pct = body.target_pct or 5.0
+    if body.sale_date:
+        w.sale_date = datetime.strptime(body.sale_date, "%Y-%m-%d").date()
+    if body.sale_nav is not None:
+        w.sale_nav = body.sale_nav
+    w.target_pct = body.target_pct or 5.0
     w.manager = body.manager or ""; w.note = body.note or ""
-    if w.latest_nav:
+    if not w.sale_nav:
+        w.ret_pct = None; w.status = "pending"
+    elif w.latest_nav:
         w.ret_pct = (w.latest_nav - w.sale_nav) / w.sale_nav * 100
         w.status = "hit" if w.ret_pct >= w.target_pct else ("warn_down" if w.ret_pct <= -5 else "tracking")
     db.commit()
@@ -509,6 +519,81 @@ def system_status(user=Depends(current_user), db=Depends(get_db)):
                 {"name": "BaoStock", "role": "股票/指数校验(预留)", "note": "免费免注册"},
                 {"name": "官方源", "role": "指数成分/行业分类季度校准(人工)", "note": "中证/申万/巨潮"},
             ], "algo_version": jobmod.ALGO_VERSION}
+
+
+# ---------- 备份与恢复(仅 admin) ----------
+def _admin_only(user):
+    if user["role"] != "admin":
+        raise HTTPException(403, "仅主管(admin)可操作备份")
+
+@app.get("/api/system/full-backup")
+def full_backup(user=Depends(current_user)):
+    _admin_only(user)
+    import backup as bk
+    data = bk.make_backup_zip("full")
+    fn = "fund-backup-" + datetime.now().strftime("%Y%m%d-%H%M%S") + ".zip"
+    return Response(data, media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{fn}"'})
+
+@app.post("/api/system/restore")
+async def restore_upload(file: UploadFile = File(...), user=Depends(current_user)):
+    _admin_only(user)
+    import backup as bk
+    try:
+        counts = bk.restore_from_zip(await file.read())
+    except Exception as e:
+        raise HTTPException(400, f"恢复失败: {str(e)[:200]}")
+    return {"ok": True, "tables": counts}
+
+@app.get("/api/system/backups")
+def backups_list(user=Depends(current_user), db=Depends(get_db)):
+    _admin_only(user)
+    import backup as bk
+    return {"enabled": jobmod.get_kv(db, "backup_enabled", True) is not False,
+            "backups": bk.list_backups(),
+            "policy": "每天02:30自动备份; 保留: 近7天每天一份 / 近5周每周一份 / 近6个月每月一份 / 近4个季度每季一份"}
+
+@app.post("/api/system/backups")
+def backups_create(user=Depends(current_user)):
+    _admin_only(user)
+    import backup as bk
+    return {"ok": True, "name": bk.save_server_backup("manual")}
+
+@app.put("/api/system/backups/config")
+def backups_config(body: dict, user=Depends(current_user), db=Depends(get_db)):
+    _admin_only(user)
+    jobmod.set_kv(db, "backup_enabled", bool(body.get("enabled", True)))
+    return {"ok": True, "enabled": bool(body.get("enabled", True))}
+
+@app.get("/api/system/backups/{name}/download")
+def backups_download(name: str, user=Depends(current_user)):
+    _admin_only(user)
+    import backup as bk
+    p = bk.backup_path(name)
+    if not p: raise HTTPException(404, "备份不存在")
+    return FileResponse(p, media_type="application/zip", filename=name)
+
+@app.post("/api/system/backups/{name}/restore")
+def backups_restore(name: str, user=Depends(current_user)):
+    _admin_only(user)
+    import backup as bk
+    p = bk.backup_path(name)
+    if not p: raise HTTPException(404, "备份不存在")
+    try:
+        with open(p, "rb") as f:
+            counts = bk.restore_from_zip(f.read())
+    except Exception as e:
+        raise HTTPException(400, f"恢复失败: {str(e)[:200]}")
+    return {"ok": True, "tables": counts}
+
+@app.delete("/api/system/backups/{name}")
+def backups_delete(name: str, user=Depends(current_user)):
+    _admin_only(user)
+    import backup as bk
+    p = bk.backup_path(name)
+    if not p: raise HTTPException(404, "备份不存在")
+    os.unlink(p)
+    return {"ok": True}
 
 
 # ---------- Agent 接入管理(仅 admin 网页登录) ----------

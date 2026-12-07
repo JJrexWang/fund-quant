@@ -46,6 +46,13 @@ def update_watchlist():
         records = db.query(WatchRecord).all()
         for rec in records:
             try:
+                # 待对齐记录(新增时只填了代码): 按销售日从历史净值自动对齐销售日净值
+                if not rec.sale_nav:
+                    _, hist = sources.em_fund_history(rec.fund_code)
+                    if not hist:
+                        raise RuntimeError("无历史净值可对齐")
+                    cand = [h for h in hist if h[0] <= rec.sale_date]
+                    rec.sale_nav = cand[-1][1] if cand else hist[0][1]
                 ds, nav, cum, dpct = sources.em_latest_nav(rec.fund_code)
                 ldate = datetime.strptime(ds, "%Y-%m-%d").date()
                 # 双源校验: AkShare 历史接口最新值 (允许慢一天, 仅当日期相同才比)
@@ -96,6 +103,24 @@ def update_watchlist():
             db.commit()
         _log_done(db, jl, "done" if not fail else "partial", f"成功{ok} 失败{len(fail)} 新达标{hits} {'; '.join(fail)[:400]}")
         return {"ok": ok, "fail": fail, "new_alerts": hits}
+    except Exception:
+        _log_done(db, jl, "failed", traceback.format_exc()[-1500:])
+        raise
+    finally:
+        db.close()
+
+# ---------------- 定时备份(日/周/月/季分层保留) ----------------
+def scheduled_backup():
+    db = SessionLocal()
+    jl = _log_start(db, "backup")
+    try:
+        if get_kv(db, "backup_enabled", True) is False:
+            _log_done(db, jl, "done", "定时备份已停用, 跳过")
+            return {"skipped": True}
+        import backup as backupmod
+        name = backupmod.save_server_backup("auto")
+        _log_done(db, jl, "done", f"已备份 {name}")
+        return {"file": name}
     except Exception:
         _log_done(db, jl, "failed", traceback.format_exc()[-1500:])
         raise

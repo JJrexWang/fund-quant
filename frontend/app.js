@@ -122,7 +122,7 @@ async function pageWatch(c){
       <button class="primary" onclick="openWatchModal()">+ 新增记录</button>
       <button id="w-update">⟳ 立即更新净值</button>
       <button onclick="openExportModal()">⤓ 导出</button>
-      <select id="w-filter"><option value="">全部状态</option><option value="hit">只看达标</option><option value="warn_down">只看回撤预警</option><option value="tracking">跟踪中</option></select>
+      <select id="w-filter"><option value="">全部状态</option><option value="hit">只看达标</option><option value="warn_down">只看回撤预警</option><option value="tracking">跟踪中</option><option value="pending">待对齐</option></select>
       <span class="sp"></span><span class="hint">每个交易日 21:35 自动更新；QDII 净值 T+2 属正常</span>
     </div>
     <div style="overflow:auto"><table id="w-table"></table></div>
@@ -146,23 +146,25 @@ function renderWatch(){
       <td class="${cls(w.daily_pct)}">${pct(w.daily_pct)}</td>
       <td class="${cls(w.week_ret_pct)}">${w.week_ret_pct==null?"—":pct(w.week_ret_pct)}</td>
       <td class="${cls(w.ret_pct)}"><b>${pct(w.ret_pct)}</b></td><td>${fmt(w.target_pct,1)}%</td>
-      <td>${w.status==='hit'?'<span class="tag red">🔴 已达目标</span>':w.status==='warn_down'?'<span class="tag amber">回撤预警</span>':'<span class="tag">跟踪中</span>'}</td>
+      <td>${w.pending_align?'<span class="tag amber">待对齐</span>':w.status==='hit'?'<span class="tag red">🔴 已达目标</span>':w.status==='warn_down'?'<span class="tag amber">回撤预警</span>':'<span class="tag">跟踪中</span>'}</td>
       <td>${w.manager||""}</td><td>${w.note||""}</td>
       <td><button onclick='openWatchModal(${JSON.stringify(w)})'>编辑</button> <button class="danger" onclick="delWatch(${w.id})">删除</button></td></tr>`).join("");
 }
 function openWatchModal(w){
   const m = $("#modal");
   m.innerHTML = `<h3>${w?"编辑":"新增"}跟踪记录</h3>
+    ${w?"":'<p class="hint">只填基金代码即可保存；基金名称、销售日净值会在点「立即更新净值」（或每晚自动更新）时自动匹配对齐。销售日期默认今天，如需按历史某天对齐可改日期。</p>'}
     <div class="f"><label>基金代码*</label><input id="m-code" value="${w?w.fund_code:""}" ${w?"disabled":""}></div>
-    <div class="f"><label>销售日期*</label><input id="m-date" type="date" value="${w?w.sale_date:new Date().toISOString().slice(0,10)}"></div>
-    <div class="f"><label>销售日单位净值*</label><input id="m-nav" type="number" step="0.0001" value="${w?w.sale_nav:""}"></div>
+    <div class="f"><label>销售日期</label><input id="m-date" type="date" value="${w?w.sale_date:new Date().toISOString().slice(0,10)}"></div>
+    <div class="f"><label>销售日单位净值</label><input id="m-nav" type="number" step="0.0001" value="${w?(w.sale_nav??""):""}" placeholder="留空 = 点「立即更新净值」后按销售日自动对齐"></div>
     <div class="f"><label>目标收益率% (默认5)</label><input id="m-target" type="number" step="0.5" value="${w?w.target_pct:5}"></div>
     <div class="f"><label>理财经理</label><input id="m-mgr" value="${w?w.manager||"":""}"></div>
     <div class="f"><label>备注(组合代号等, 勿填客户身份信息)</label><input id="m-note" value="${w?w.note||"":""}"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end"><button onclick="closeModal()">取消</button><button class="primary" id="m-save">保存</button></div>`;
   $("#modal-bg").style.display="flex";
   $("#m-save").onclick = async ()=>{
-    const body = {fund_code:$("#m-code").value.trim(), sale_date:$("#m-date").value, sale_nav:parseFloat($("#m-nav").value),
+    const navVal = parseFloat($("#m-nav").value);
+    const body = {fund_code:$("#m-code").value.trim(), sale_date:$("#m-date").value||null, sale_nav:isNaN(navVal)?null:navVal,
       target_pct:parseFloat($("#m-target").value)||5, manager:$("#m-mgr").value, note:$("#m-note").value};
     try{
       if(w) await api("/watch/"+w.id,{method:"PUT",body:JSON.stringify(body)});
@@ -328,7 +330,59 @@ async function pageSystem(c){
       <span class="hint">定时: 工作日17:40 市场状态 · 21:35 净值更新 · 周六09:30 行业 · 周一08:30 自动筛选</span>
     </div></div>
   <div class="panel"><h3>任务日志</h3><table><tr><th>任务</th><th>状态</th><th>开始</th><th>结束</th><th>详情</th></tr>
-    ${d.jobs.map(j=>`<tr><td>${j.job}</td><td>${j.status==="done"?'<span class="tag blue">done</span>':j.status==="failed"?'<span class="tag red">failed</span>':j.status}</td><td>${j.started}</td><td>${j.finished||""}</td><td style="white-space:normal;min-width:280px" class="hint">${(j.detail||"").slice(0,300)}</td></tr>`).join("")}</table></div>`;
+    ${d.jobs.map(j=>`<tr><td>${j.job}</td><td>${j.status==="done"?'<span class="tag blue">done</span>':j.status==="failed"?'<span class="tag red">failed</span>':j.status}</td><td>${j.started}</td><td>${j.finished||""}</td><td style="white-space:normal;min-width:280px" class="hint">${(j.detail||"").slice(0,300)}</td></tr>`).join("")}</table></div>
+  ${me && me.role==="admin" ? `<div class="panel"><h3>备份与恢复 <span class="sub">全量备份含数据库、部署文件与配置模板；新部署导入即可恢复</span></h3>
+    <div class="toolbar">
+      <button onclick="dlFullBackup()">⤓ 全量备份导出 (zip)</button>
+      <button onclick="document.querySelector('#bk-file').click()">导入恢复…</button>
+      <input type="file" id="bk-file" accept=".zip" style="display:none" onchange="doRestoreUpload(this)">
+      <button onclick="createBackup()">立即备份（存服务器）</button>
+      <label style="margin-left:8px"><input type="checkbox" id="bk-enabled" onchange="toggleBackup(this.checked)"> 定时备份（每天 02:30）</label>
+    </div>
+    <p class="hint" id="bk-policy"></p>
+    <table><tr><th>备份文件</th><th>时间</th><th>大小</th><th>操作</th></tr><tbody id="bk-rows"><tr><td colspan="4" class="hint">加载中…</td></tr></tbody></table>
+    <p class="hint">恢复会整体替换当前数据（账号、跟踪、代销池、API Key 等），执行前系统会自动给当前状态存一份快照，可在列表里恢复回来。</p></div>` : ""}`;
+  if(me && me.role==="admin") loadBackups();
+}
+// ---------- 备份与恢复 ----------
+async function loadBackups(){
+  try{
+    const d = await api("/system/backups");
+    $("#bk-enabled").checked = d.enabled;
+    $("#bk-policy").textContent = d.policy + "，备份保存在服务器 data/backups 目录。";
+    $("#bk-rows").innerHTML = d.backups.length ? d.backups.map(b=>`<tr><td>${b.name}</td><td>${b.mtime.replace("T"," ")}</td><td>${(b.size/1024).toFixed(0)} KB</td>
+      <td><button onclick="dlBackup('${b.name}')">下载</button> <button onclick="restoreBackup('${b.name}')">恢复</button> <button class="danger" onclick="delBackup('${b.name}')">删除</button></td></tr>`).join("")
+      : '<tr><td colspan="4" class="hint">暂无备份，点「立即备份」生成第一份</td></tr>';
+  }catch(e){ const el=$("#bk-rows"); if(el) el.innerHTML = `<tr><td colspan="4" class="hint">加载失败: ${e.message}</td></tr>`; }
+}
+async function _dl(url, filename){
+  const r = await fetch(url, {headers:{"Authorization":"Bearer "+token}});
+  if(!r.ok) throw new Error("HTTP "+r.status);
+  const b = await r.blob(); const a = document.createElement("a");
+  a.href = URL.createObjectURL(b); a.download = filename; a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
+}
+async function dlFullBackup(){ try{ await _dl("/api/system/full-backup", "fund-backup.zip"); toast("全量备份已导出"); }catch(e){ toast("导出失败: "+e.message); } }
+async function dlBackup(name){ try{ await _dl("/api/system/backups/"+name+"/download", name); }catch(e){ toast("下载失败: "+e.message); } }
+async function createBackup(){ try{ const d = await api("/system/backups",{method:"POST"}); toast("已备份: "+d.name); loadBackups(); }catch(e){ toast("备份失败: "+e.message); } }
+async function toggleBackup(on){ try{ await api("/system/backups/config",{method:"PUT",body:JSON.stringify({enabled:on})}); toast(on?"定时备份已启用":"定时备份已停用"); }catch(e){ toast(e.message); } }
+async function restoreBackup(name){
+  if(!confirm("确定用备份 "+name+" 恢复？当前数据将被整体替换（恢复前会自动存一份当前快照）。")) return;
+  try{ await api("/system/backups/"+name+"/restore",{method:"POST"}); toast("恢复完成，建议刷新页面"); loadBackups(); }
+  catch(e){ toast("恢复失败: "+e.message); }
+}
+async function delBackup(name){ if(!confirm("删除备份 "+name+"？")) return; await api("/system/backups/"+name,{method:"DELETE"}); loadBackups(); }
+async function doRestoreUpload(input){
+  const f = input.files[0]; if(!f) return;
+  if(!confirm("确定导入 "+f.name+" 并恢复？当前数据将被整体替换（恢复前会自动存一份当前快照）。")){ input.value=""; return; }
+  const fd = new FormData(); fd.append("file", f);
+  try{
+    const r = await fetch("/api/system/restore", {method:"POST", headers:{"Authorization":"Bearer "+token}, body: fd});
+    const d = await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(d.detail || ("HTTP "+r.status));
+    toast("恢复完成，建议刷新页面");
+  }catch(e){ toast("恢复失败: "+e.message); }
+  input.value=""; if($("#bk-rows")) loadBackups();
 }
 async function runJob(job){ await api("/system/run-job",{method:"POST",body:JSON.stringify({job})}); toast("任务已启动, 稍后刷新查看日志"); }
 // ---------- 启动 ----------
