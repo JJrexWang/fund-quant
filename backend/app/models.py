@@ -26,7 +26,8 @@ class WatchRecord(Base):
     latest_cum_nav = Column(Float)
     daily_pct = Column(Float)
     ret_pct = Column(Float)
-    status = Column(String(32), default="tracking")  # tracking / hit / warn_down
+    status = Column(String(32), default="tracking")  # tracking / hit / warn_down / pending
+    sort_order = Column(Integer, default=0)  # 列表拖动排序, 越小越靠前
     created_at = Column(DateTime, server_default=func.now())
     updated_at = Column(DateTime, onupdate=func.now())
 

@@ -147,3 +147,9 @@ code{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.92em
 #w-table tr.hit td:last-child{background:#4a3030}
 #w-table tr:hover td:last-child{background:var(--light)}
 #w-table tr.hit:hover td:last-child{background:#553636}
+
+/* 销售跟踪拖动排序 */
+.drag-cell{width:30px;text-align:center}
+.drag-handle{cursor:grab;color:var(--muted);padding:6px 8px;font-size:15px;touch-action:none;user-select:none;-webkit-user-select:none}
+.drag-handle:active{cursor:grabbing}
+#w-table tr.dragging{opacity:.92;background:var(--mid);position:relative;z-index:6;box-shadow:0 6px 18px rgba(0,0,0,.35)}

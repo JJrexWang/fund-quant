@@ -14,6 +14,18 @@ import jobs as jobmod
 import sources
 
 Base.metadata.create_all(bind=engine)
+
+def _migrate():
+    """轻量迁移: 给已存在的 watch_records 补 sort_order 列并按 id 初始化。"""
+    if not str(engine.url).startswith("sqlite"):
+        return
+    with engine.begin() as con:
+        cols = [r[1] for r in con.exec_driver_sql("PRAGMA table_info(watch_records)")]
+        if cols and "sort_order" not in cols:
+            con.exec_driver_sql("ALTER TABLE watch_records ADD COLUMN sort_order INTEGER DEFAULT 0")
+            con.exec_driver_sql("UPDATE watch_records SET sort_order = id * 10")
+
+_migrate()
 app = FastAPI(title="基金量化分析系统", version="1.0.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
@@ -228,7 +240,20 @@ def _week_ret(db, w: WatchRecord):
 @app.get("/api/watch")
 def list_watch(user=Depends(current_user), db=Depends(get_db)):
     need(user, "read")
-    return [watch_out(w, _week_ret(db, w)) for w in db.query(WatchRecord).order_by(WatchRecord.id).all()]
+    return [watch_out(w, _week_ret(db, w)) for w in db.query(WatchRecord).order_by(WatchRecord.sort_order, WatchRecord.id).all()]
+
+@app.post("/api/watch/reorder")
+def reorder_watch(body: dict, user=Depends(current_user), db=Depends(get_db)):
+    need(user, "write")
+    rows = {w.id: w for w in db.query(WatchRecord).all()}
+    n = 0
+    for i, wid in enumerate(body.get("ids") or []):
+        w = rows.get(int(wid))
+        if w:
+            w.sort_order = (i + 1) * 10
+            n += 1
+    db.commit()
+    return {"ok": True, "updated": n}
 
 # ---------- 销售跟踪导出(列可配置, xlsx / html) ----------
 WATCH_EXPORT_FIELDS = [
@@ -310,8 +335,9 @@ def add_watch(body: WatchIn, user=Depends(current_user), db=Depends(get_db)):
         except Exception: name = ""
     sale_date = (datetime.strptime(body.sale_date, "%Y-%m-%d").date() if body.sale_date
                  else datetime.now().date())
+    top = db.query(WatchRecord).order_by(WatchRecord.sort_order.desc()).first()
     w = WatchRecord(owner=user["username"], fund_code=code, fund_name=name,
-                    sale_date=sale_date,
+                    sale_date=sale_date, sort_order=((top.sort_order or 0) + 10) if top else 10,
                     sale_nav=body.sale_nav or 0.0,  # 0=待对齐(更新时按销售日净值自动匹配)
                     status="pending" if not body.sale_nav else "tracking",
                     target_pct=body.target_pct or 5.0,

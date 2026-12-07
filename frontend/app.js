@@ -117,7 +117,7 @@ async function pageDashboard(c){
 let watchData = [];
 async function pageWatch(c){
   c.innerHTML = `
-  <div class="panel"><h3>销售跟踪 <span class="sub">填代码+销售日期+销售日净值，其余自动更新；收益率≥目标自动标红并产生提醒</span></h3>
+  <div class="panel"><h3>销售跟踪 <span class="sub">新增只需填基金代码，其余自动对齐更新；按住 ⠿ 可拖动排序；收益率≥目标自动标红并产生提醒</span></h3>
     <div class="toolbar">
       <button class="primary" onclick="openWatchModal()">+ 新增记录</button>
       <button id="w-update">⟳ 立即更新净值</button>
@@ -126,21 +126,31 @@ async function pageWatch(c){
       <span class="sp"></span><span class="hint">每个交易日 21:35 自动更新；QDII 净值 T+2 属正常</span>
     </div>
     <div style="overflow:auto"><table id="w-table"></table></div>
+    <div class="toolbar" id="w-pager" style="margin-top:10px"></div>
     <p class="src">收益率=(最新单位净值−销售日单位净值)/销售日单位净值，未扣申赎费；有分红基金请注意累计净值口径</p>
   </div>`;
   $("#w-update").onclick = async e=>{ e.target.disabled=true; e.target.textContent="更新中…";
     try{ const r = await api("/watch/update",{method:"POST"}); toast(`更新完成: 成功${r.ok} 失败${r.fail.length} 新达标${r.new_alerts}`); }
     catch(err){ toast("更新失败: "+err.message); }
     renderWatch(); refreshBell(); };
-  $("#w-filter").onchange = renderWatch;
+  $("#w-filter").onchange = ()=>{ watchPage = 1; renderWatch(); };
   watchData = await api("/watch");
   renderWatch();
 }
+let watchPage = 1, watchPageSize = 20;
 function renderWatch(){
   const f = $("#w-filter").value;
-  const rows = watchData.filter(w=>!f||w.status===f);
-  $("#w-table").innerHTML = `<tr><th>代码</th><th>基金名称</th><th>销售日期</th><th>销售日净值</th><th>最新净值日期</th><th>最新净值</th><th>日涨幅</th><th>上周收益率</th><th>收益率</th><th>目标</th><th>状态</th><th>理财经理</th><th>备注</th><th>操作</th></tr>` +
-    rows.map(w=>`<tr class="${w.status==='hit'?'hit':''}">
+  const all = watchData.filter(w=>!f||w.status===f);
+  const total = all.length;
+  const size = watchPageSize === 0 ? Math.max(total, 1) : watchPageSize;
+  const pages = Math.max(1, Math.ceil(total / size));
+  if(watchPage > pages) watchPage = pages;
+  if(watchPage < 1) watchPage = 1;
+  const start = (watchPage - 1) * size;
+  const rows = all.slice(start, start + size);
+  $("#w-table").innerHTML = `<tr><th></th><th>序号</th><th>代码</th><th>基金名称</th><th>销售日期</th><th>销售日净值</th><th>最新净值日期</th><th>最新净值</th><th>日涨幅</th><th>上周收益率</th><th>收益率</th><th>目标</th><th>状态</th><th>理财经理</th><th>备注</th><th>操作</th></tr>` +
+    rows.map((w, i)=>`<tr class="${w.status==='hit'?'hit':''}" data-wid="${w.id}">
+      <td class="drag-cell"><span class="drag-handle" title="按住拖动排序">⠿</span></td><td>${start + i + 1}</td>
       <td><a href="#/fund/${w.fund_code}"><b>${w.fund_code}</b></a></td><td>${w.fund_name||""}</td><td>${w.sale_date}</td>
       <td>${fmt(w.sale_nav,4)}</td><td>${w.latest_date||"—"}</td><td>${fmt(w.latest_nav,4)}</td>
       <td class="${cls(w.daily_pct)}">${pct(w.daily_pct)}</td>
@@ -149,6 +159,65 @@ function renderWatch(){
       <td>${w.pending_align?'<span class="tag amber">待对齐</span>':w.status==='hit'?'<span class="tag red">🔴 已达目标</span>':w.status==='warn_down'?'<span class="tag amber">回撤预警</span>':'<span class="tag">跟踪中</span>'}</td>
       <td>${w.manager||""}</td><td>${w.note||""}</td>
       <td><button onclick='openWatchModal(${JSON.stringify(w)})'>编辑</button> <button class="danger" onclick="delWatch(${w.id})">删除</button></td></tr>`).join("");
+  const pg = $("#w-pager");
+  if(pg){
+    pg.innerHTML = `<span class="hint">共 ${total} 只</span>
+      <label class="hint">每页 <select id="w-size">${[10,20,30,50,0].map(n=>`<option value="${n}" ${watchPageSize===n?"selected":""}>${n===0?"全部":n}</option>`).join("")}</select> 条</label>
+      <span class="sp"></span>
+      <button id="w-prev" ${watchPage<=1?"disabled":""}>‹ 上一页</button>
+      <span class="hint">第 ${watchPage} / ${pages} 页</span>
+      <button id="w-next" ${watchPage>=pages?"disabled":""}>下一页 ›</button>`;
+    $("#w-size").onchange = e=>{ watchPageSize = +e.target.value; watchPage = 1; renderWatch(); };
+    $("#w-prev").onclick = ()=>{ watchPage--; renderWatch(); };
+    $("#w-next").onclick = ()=>{ watchPage++; renderWatch(); };
+  }
+  bindWatchDrag();
+}
+// 按住 ⠿ 拖动行排序(指针事件, 鼠标/触屏通用); 仅「全部状态」下可用, 松手即保存
+function bindWatchDrag(){
+  document.querySelectorAll(".drag-handle").forEach(h=>{
+    h.addEventListener("pointerdown", e=>{
+      if($("#w-filter").value){ toast("拖动排序请先切回「全部状态」"); return; }
+      e.preventDefault();
+      const tr = h.closest("tr");
+      const tbody = tr.parentElement;
+      let els = [...tbody.querySelectorAll("tr[data-wid]")];
+      const rowH = tr.offsetHeight || 40;
+      const startY = e.clientY;
+      let startIdx = els.indexOf(tr), curIdx = startIdx;
+      tr.classList.add("dragging");
+      try{ h.setPointerCapture(e.pointerId); }catch(_){ }
+      const move = ev=>{
+        const dy = ev.clientY - startY;
+        const target = Math.max(0, Math.min(els.length - 1, startIdx + Math.round(dy / rowH)));
+        if(target !== curIdx){
+          const ref = els[target];
+          if(target > curIdx) ref.after(tr); else ref.before(tr);
+          els.splice(curIdx, 1); els.splice(target, 0, tr);
+          curIdx = target;
+        }
+        tr.style.transform = `translateY(${dy - (curIdx - startIdx) * rowH}px)`;
+      };
+      const up = async ()=>{
+        h.removeEventListener("pointermove", move);
+        h.removeEventListener("pointerup", up);
+        h.removeEventListener("pointercancel", up);
+        tr.classList.remove("dragging"); tr.style.transform = "";
+        if(curIdx === startIdx){ renderWatch(); return; }
+        const segIds = els.map(r=>+r.dataset.wid);
+        const size = watchPageSize === 0 ? watchData.length : watchPageSize;
+        const start = (watchPage - 1) * size;
+        const byId = Object.fromEntries(watchData.map(w=>[w.id, w]));
+        watchData.splice(start, segIds.length, ...segIds.map(id=>byId[id]));
+        renderWatch();
+        try{ await api("/watch/reorder", {method:"POST", body: JSON.stringify({ids: watchData.map(w=>w.id)})}); toast("排序已保存"); }
+        catch(err){ toast("排序保存失败: " + err.message); }
+      };
+      h.addEventListener("pointermove", move);
+      h.addEventListener("pointerup", up);
+      h.addEventListener("pointercancel", up);
+    });
+  });
 }
 function openWatchModal(w){
   const m = $("#modal");
