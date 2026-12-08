@@ -24,6 +24,8 @@ def _migrate():
         if cols and "sort_order" not in cols:
             con.exec_driver_sql("ALTER TABLE watch_records ADD COLUMN sort_order INTEGER DEFAULT 0")
             con.exec_driver_sql("UPDATE watch_records SET sort_order = id * 10")
+        if cols and "category" not in cols:
+            con.exec_driver_sql("ALTER TABLE watch_records ADD COLUMN category VARCHAR(16) DEFAULT ''")
 
 _migrate()
 app = FastAPI(title="基金量化分析系统", version="1.0.0")
@@ -216,31 +218,36 @@ class WatchIn(BaseModel):
     target_pct: Optional[float] = 5.0
     manager: Optional[str] = ""
     note: Optional[str] = ""
+    category: Optional[str] = ""  # 偏债 / 股债 / 偏股 / 定投
 
-def watch_out(w: WatchRecord, week_ret=None):
+def watch_out(w: WatchRecord, ret7=None, ret30=None, ret90=None):
     return {"id": w.id, "fund_code": w.fund_code, "fund_name": w.fund_name, "sale_date": str(w.sale_date),
             "sale_nav": w.sale_nav if w.sale_nav else None, "pending_align": not bool(w.sale_nav),
             "target_pct": w.target_pct, "manager": w.manager, "note": w.note,
+            "category": w.category or "",
             "latest_date": str(w.latest_date) if w.latest_date else None, "latest_nav": w.latest_nav,
             "latest_cum_nav": w.latest_cum_nav, "daily_pct": w.daily_pct, "ret_pct": w.ret_pct, "status": w.status,
-            "week_ret_pct": week_ret}
+            "week_ret_pct": ret7, "ret_7d": ret7, "ret_30d": ret30, "ret_90d": ret90}
 
-def _week_ret(db, w: WatchRecord):
-    """上周收益率(滚动7日): 最新净值 vs 7天前最近一个净值日的单位净值; 历史不足返回 None"""
+def _period_ret(db, w: WatchRecord, days: int):
+    """区间收益率(滚动 days 日): 最新净值 vs days 天前最近一个净值日的单位净值; 历史不足返回 None"""
     if not w.latest_date or not w.latest_nav:
         return None
     from datetime import timedelta
-    anchor = w.latest_date - timedelta(days=7)
+    anchor = w.latest_date - timedelta(days=days)
     row = (db.query(NavHistory).filter(NavHistory.fund_code == w.fund_code, NavHistory.date <= anchor)
            .order_by(NavHistory.date.desc()).first())
     if not row or not row.unit_nav:
         return None
     return (w.latest_nav / row.unit_nav - 1) * 100
 
+def _watch_full(db, w: WatchRecord):
+    return watch_out(w, _period_ret(db, w, 7), _period_ret(db, w, 30), _period_ret(db, w, 90))
+
 @app.get("/api/watch")
 def list_watch(user=Depends(current_user), db=Depends(get_db)):
     need(user, "read")
-    return [watch_out(w, _week_ret(db, w)) for w in db.query(WatchRecord).order_by(WatchRecord.sort_order, WatchRecord.id).all()]
+    return [_watch_full(db, w) for w in db.query(WatchRecord).order_by(WatchRecord.sort_order, WatchRecord.id).all()]
 
 @app.post("/api/watch/reorder")
 def reorder_watch(body: dict, user=Depends(current_user), db=Depends(get_db)):
@@ -257,20 +264,22 @@ def reorder_watch(body: dict, user=Depends(current_user), db=Depends(get_db)):
 
 # ---------- 销售跟踪导出(列可配置, xlsx / html) ----------
 WATCH_EXPORT_FIELDS = [
-    ("fund_code", "基金代码"), ("fund_name", "基金名称"), ("sale_date", "销售日期"),
+    ("fund_code", "基金代码"), ("fund_name", "基金名称"), ("category", "分类"), ("sale_date", "销售日期"),
     ("sale_nav", "销售日净值"), ("latest_date", "最新净值日期"), ("latest_nav", "最新净值"),
-    ("latest_cum_nav", "累计净值"), ("daily_pct", "日涨幅%"), ("week_ret_pct", "上周收益率%"),
+    ("latest_cum_nav", "累计净值"), ("daily_pct", "日涨幅%"), ("week_ret_pct", "7天收益率%"),
+    ("ret_30d", "30天收益率%"), ("ret_90d", "90天收益率%"),
     ("ret_pct", "收益率%"), ("target_pct", "目标%"), ("status", "状态"),
     ("manager", "理财经理"), ("note", "备注"),
 ]
 STATUS_CN = {"tracking": "跟踪中", "hit": "已达目标", "warn_down": "回撤预警", "pending": "待对齐"}
 NAV_KEYS = {"sale_nav", "latest_nav", "latest_cum_nav"}
-PCT_KEYS = {"daily_pct", "week_ret_pct", "ret_pct", "target_pct"}
+PCT_KEYS = {"daily_pct", "week_ret_pct", "ret_7d", "ret_30d", "ret_90d", "ret_pct", "target_pct"}
+CATEGORIES = {"偏债", "股债", "偏股", "定投"}
 
 @app.get("/api/watch/export")
 def export_watch(format: str = "xlsx", cols: str = "", user=Depends(current_user), db=Depends(get_db)):
     need(user, "read")
-    rows = [watch_out(w, _week_ret(db, w)) for w in db.query(WatchRecord).order_by(WatchRecord.id).all()]
+    rows = [_watch_full(db, w) for w in db.query(WatchRecord).order_by(WatchRecord.sort_order, WatchRecord.id).all()]
     want = [c.strip() for c in cols.split(",") if c.strip()]
     fields = [(k, lbl) for k, lbl in WATCH_EXPORT_FIELDS if not want or k in want]
     if not fields:
@@ -306,7 +315,7 @@ def export_watch(format: str = "xlsx", cols: str = "", user=Depends(current_user
 h1{{font-size:20px}}p{{color:#666;font-size:13px}}table{{border-collapse:collapse;width:100%;font-size:13px}}
 th,td{{border:1px solid #d9d9de;padding:7px 10px;text-align:left;white-space:nowrap}}
 th{{background:#f2f2f7}}.up{{color:#d70015}}.down{{color:#0a8a3a}}</style></head><body>
-<h1>基金销售跟踪</h1><p>导出时间 {datetime.now().strftime("%Y-%m-%d %H:%M")} · 共 {len(rows)} 条 · 上周收益率=最新净值较7天前净值(滚动7日) · 内部研究与销售辅助, 不承诺收益</p>
+<h1>基金销售跟踪</h1><p>导出时间 {datetime.now().strftime("%Y-%m-%d %H:%M")} · 共 {len(rows)} 条 · 区间收益率=最新净值较7/30/90天前净值(滚动) · 内部研究与销售辅助, 不承诺收益</p>
 <table><tr>{head}</tr>{trs}</table></body></html>"""
         return Response(page, media_type="text/html; charset=utf-8",
                         headers={"Content-Disposition": f'attachment; filename="watch-export-{ts}.html"'})
@@ -341,6 +350,7 @@ def add_watch(body: WatchIn, user=Depends(current_user), db=Depends(get_db)):
                     sale_nav=body.sale_nav or 0.0,  # 0=待对齐(更新时按销售日净值自动匹配)
                     status="pending" if not body.sale_nav else "tracking",
                     target_pct=body.target_pct or 5.0,
+                    category=body.category if body.category in CATEGORIES else "",
                     manager=body.manager or "", note=body.note or "")
     db.add(w); db.commit(); db.refresh(w)
     return watch_out(w)
@@ -355,6 +365,8 @@ def edit_watch(wid: int, body: WatchIn, user=Depends(current_user), db=Depends(g
     if body.sale_nav is not None:
         w.sale_nav = body.sale_nav
     w.target_pct = body.target_pct or 5.0
+    if body.category is not None:
+        w.category = body.category if body.category in CATEGORIES else ""
     w.manager = body.manager or ""; w.note = body.note or ""
     if not w.sale_nav:
         w.ret_pct = None; w.status = "pending"

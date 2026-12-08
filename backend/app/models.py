@@ -28,6 +28,7 @@ class WatchRecord(Base):
     ret_pct = Column(Float)
     status = Column(String(32), default="tracking")  # tracking / hit / warn_down / pending
     sort_order = Column(Integer, default=0)  # 列表拖动排序, 越小越靠前
+    category = Column(String(16), default="")  # 分类: 偏债 / 股债 / 偏股 / 定投
     created_at = Column(DateTime, server_default=func.now())
     updated_at = Column(DateTime, onupdate=func.now())
 

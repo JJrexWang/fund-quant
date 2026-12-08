@@ -148,13 +148,15 @@ function renderWatch(){
   if(watchPage < 1) watchPage = 1;
   const start = (watchPage - 1) * size;
   const rows = all.slice(start, start + size);
-  $("#w-table").innerHTML = `<tr><th></th><th>序号</th><th>代码</th><th>基金名称</th><th>销售日期</th><th>销售日净值</th><th>最新净值日期</th><th>最新净值</th><th>日涨幅</th><th>上周收益率</th><th>收益率</th><th>目标</th><th>状态</th><th>理财经理</th><th>备注</th><th>操作</th></tr>` +
+  $("#w-table").innerHTML = `<tr><th></th><th>序号</th><th>代码</th><th>基金名称</th><th>分类</th><th>销售日期</th><th>销售日净值</th><th>最新净值日期</th><th>最新净值</th><th>日涨幅</th><th>7天收益率</th><th>30天收益率</th><th>90天收益率</th><th>收益率</th><th>目标</th><th>状态</th><th>理财经理</th><th>备注</th><th>操作</th></tr>` +
     rows.map((w, i)=>`<tr class="${w.status==='hit'?'hit':''}" data-wid="${w.id}">
       <td class="drag-cell"><span class="drag-handle" title="按住拖动排序">⠿</span></td><td>${start + i + 1}</td>
-      <td><a href="#/fund/${w.fund_code}"><b>${w.fund_code}</b></a></td><td>${w.fund_name||""}</td><td>${w.sale_date}</td>
+      <td><a href="#/fund/${w.fund_code}"><b>${w.fund_code}</b></a></td><td class="fname" title="${w.fund_name||""}">${w.fund_name||""}</td><td>${w.category?`<span class="tag">${w.category}</span>`:"—"}</td><td>${w.sale_date}</td>
       <td>${fmt(w.sale_nav,4)}</td><td>${w.latest_date||"—"}</td><td>${fmt(w.latest_nav,4)}</td>
       <td class="${cls(w.daily_pct)}">${pct(w.daily_pct)}</td>
-      <td class="${cls(w.week_ret_pct)}">${w.week_ret_pct==null?"—":pct(w.week_ret_pct)}</td>
+      <td class="${cls(w.ret_7d)}">${w.ret_7d==null?"—":pct(w.ret_7d)}</td>
+      <td class="${cls(w.ret_30d)}">${w.ret_30d==null?"—":pct(w.ret_30d)}</td>
+      <td class="${cls(w.ret_90d)}">${w.ret_90d==null?"—":pct(w.ret_90d)}</td>
       <td class="${cls(w.ret_pct)}"><b>${pct(w.ret_pct)}</b></td><td>${fmt(w.target_pct,1)}%</td>
       <td>${w.pending_align?'<span class="tag amber">待对齐</span>':w.status==='hit'?'<span class="tag red">🔴 已达目标</span>':w.status==='warn_down'?'<span class="tag amber">回撤预警</span>':'<span class="tag">跟踪中</span>'}</td>
       <td>${w.manager||""}</td><td>${w.note||""}</td>
@@ -226,6 +228,7 @@ function openWatchModal(w){
     <div class="f"><label>基金代码*</label><input id="m-code" value="${w?w.fund_code:""}" ${w?"disabled":""}></div>
     <div class="f"><label>销售日期</label><input id="m-date" type="date" value="${w?w.sale_date:new Date().toISOString().slice(0,10)}"></div>
     <div class="f"><label>销售日单位净值</label><input id="m-nav" type="number" step="0.0001" value="${w?(w.sale_nav??""):""}" placeholder="留空 = 点「立即更新净值」后按销售日自动对齐"></div>
+    <div class="f"><label>分类</label><select id="m-cat">${["","偏债","股债","偏股","定投"].map(c=>`<option value="${c}" ${w&&w.category===c?"selected":""}>${c||"未分类"}</option>`).join("")}</select></div>
     <div class="f"><label>目标收益率% (默认5)</label><input id="m-target" type="number" step="0.5" value="${w?w.target_pct:5}"></div>
     <div class="f"><label>理财经理</label><input id="m-mgr" value="${w?w.manager||"":""}"></div>
     <div class="f"><label>备注(组合代号等, 勿填客户身份信息)</label><input id="m-note" value="${w?w.note||"":""}"></div>
@@ -234,7 +237,7 @@ function openWatchModal(w){
   $("#m-save").onclick = async ()=>{
     const navVal = parseFloat($("#m-nav").value);
     const body = {fund_code:$("#m-code").value.trim(), sale_date:$("#m-date").value||null, sale_nav:isNaN(navVal)?null:navVal,
-      target_pct:parseFloat($("#m-target").value)||5, manager:$("#m-mgr").value, note:$("#m-note").value};
+      target_pct:parseFloat($("#m-target").value)||5, category:$("#m-cat").value, manager:$("#m-mgr").value, note:$("#m-note").value};
     try{
       if(w) await api("/watch/"+w.id,{method:"PUT",body:JSON.stringify(body)});
       else await api("/watch",{method:"POST",body:JSON.stringify(body)});
@@ -246,7 +249,7 @@ function closeModal(){ $("#modal-bg").style.display="none"; }
 $("#modal-bg").addEventListener("click", e=>{ if(e.target.id==="modal-bg") closeModal(); });
 async function delWatch(id){ if(!confirm("删除这条跟踪记录？")) return; await api("/watch/"+id,{method:"DELETE"}); watchData = await api("/watch"); renderWatch(); }
 // ---------- 销售跟踪导出(列可勾选, xlsx/html) ----------
-const EXPORT_FIELDS = [["fund_code","基金代码"],["fund_name","基金名称"],["sale_date","销售日期"],["sale_nav","销售日净值"],["latest_date","最新净值日期"],["latest_nav","最新净值"],["latest_cum_nav","累计净值"],["daily_pct","日涨幅"],["week_ret_pct","上周收益率"],["ret_pct","收益率"],["target_pct","目标"],["status","状态"],["manager","理财经理"],["note","备注"]];
+const EXPORT_FIELDS = [["fund_code","基金代码"],["fund_name","基金名称"],["category","分类"],["sale_date","销售日期"],["sale_nav","销售日净值"],["latest_date","最新净值日期"],["latest_nav","最新净值"],["latest_cum_nav","累计净值"],["daily_pct","日涨幅"],["week_ret_pct","7天收益率"],["ret_30d","30天收益率"],["ret_90d","90天收益率"],["ret_pct","收益率"],["target_pct","目标"],["status","状态"],["manager","理财经理"],["note","备注"]];
 function openExportModal(){
   const m = $("#modal");
   m.innerHTML = `<h3>导出销售跟踪</h3>

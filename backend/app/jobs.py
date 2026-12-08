@@ -65,6 +65,8 @@ def update_watchlist():
                     pass
                 rec.latest_date, rec.latest_nav, rec.latest_cum_nav, rec.daily_pct = ldate, nav, cum, dpct
                 rec.ret_pct = (nav - rec.sale_nav) / rec.sale_nav * 100
+                if not rec.target_pct:
+                    rec.target_pct = 5.0
                 rec.status = "hit" if rec.ret_pct >= rec.target_pct else ("warn_down" if rec.ret_pct <= -5 else "tracking")
                 if not rec.fund_name:
                     try: rec.fund_name = sources.em_fund_name(rec.fund_code)
@@ -73,15 +75,15 @@ def update_watchlist():
                 exist = db.query(NavHistory).filter_by(fund_code=rec.fund_code, date=ldate).first()
                 if not exist:
                     db.add(NavHistory(fund_code=rec.fund_code, date=ldate, unit_nav=nav, cum_nav=cum, daily_pct=dpct))
-                # 上周收益率锚点回填: 7天前尚无历史点时, 从东财走势补近30天(失败不影响主流程)
+                # 区间收益率锚点回填: 90天前尚无历史点时, 从东财走势补近100天(失败不影响主流程)
                 try:
                     from datetime import timedelta
-                    anchor = ldate - timedelta(days=7)
+                    anchor = ldate - timedelta(days=90)
                     has_anchor = db.query(NavHistory).filter(
                         NavHistory.fund_code == rec.fund_code, NavHistory.date <= anchor).first()
                     if not has_anchor:
                         _, hist = sources.em_fund_history(rec.fund_code)
-                        cutoff = ldate - timedelta(days=30)
+                        cutoff = ldate - timedelta(days=100)
                         have = {r.date for r in db.query(NavHistory).filter_by(fund_code=rec.fund_code).all()}
                         have.add(ldate)  # 本轮刚落的最新点尚未入库, 防唯一约束冲突
                         for hd, hnav in hist:
