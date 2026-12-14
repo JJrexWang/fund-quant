@@ -75,15 +75,15 @@ def update_watchlist():
                 exist = db.query(NavHistory).filter_by(fund_code=rec.fund_code, date=ldate).first()
                 if not exist:
                     db.add(NavHistory(fund_code=rec.fund_code, date=ldate, unit_nav=nav, cum_nav=cum, daily_pct=dpct))
-                # 区间收益率锚点回填: 90天前尚无历史点时, 从东财走势补近100天(失败不影响主流程)
+                # 区间收益率锚点回填: 360天前尚无历史点时, 从东财走势补近400天(失败不影响主流程)
                 try:
                     from datetime import timedelta
-                    anchor = ldate - timedelta(days=90)
+                    anchor = ldate - timedelta(days=360)
                     has_anchor = db.query(NavHistory).filter(
                         NavHistory.fund_code == rec.fund_code, NavHistory.date <= anchor).first()
                     if not has_anchor:
                         _, hist = sources.em_fund_history(rec.fund_code)
-                        cutoff = ldate - timedelta(days=100)
+                        cutoff = ldate - timedelta(days=400)
                         have = {r.date for r in db.query(NavHistory).filter_by(fund_code=rec.fund_code).all()}
                         have.add(ldate)  # 本轮刚落的最新点尚未入库, 防唯一约束冲突
                         for hd, hnav in hist:

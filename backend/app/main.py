@@ -220,14 +220,15 @@ class WatchIn(BaseModel):
     note: Optional[str] = ""
     category: Optional[str] = ""  # 偏债 / 股债 / 偏股 / 定投
 
-def watch_out(w: WatchRecord, ret7=None, ret30=None, ret90=None):
+def watch_out(w: WatchRecord, ret7=None, ret30=None, ret90=None, ret180=None, ret360=None):
     return {"id": w.id, "fund_code": w.fund_code, "fund_name": w.fund_name, "sale_date": str(w.sale_date),
             "sale_nav": w.sale_nav if w.sale_nav else None, "pending_align": not bool(w.sale_nav),
             "target_pct": w.target_pct, "manager": w.manager, "note": w.note,
             "category": w.category or "",
             "latest_date": str(w.latest_date) if w.latest_date else None, "latest_nav": w.latest_nav,
             "latest_cum_nav": w.latest_cum_nav, "daily_pct": w.daily_pct, "ret_pct": w.ret_pct, "status": w.status,
-            "week_ret_pct": ret7, "ret_7d": ret7, "ret_30d": ret30, "ret_90d": ret90}
+            "week_ret_pct": ret7, "ret_7d": ret7, "ret_30d": ret30, "ret_90d": ret90,
+            "ret_180d": ret180, "ret_360d": ret360}
 
 def _period_ret(db, w: WatchRecord, days: int):
     """区间收益率(滚动 days 日): 最新净值 vs days 天前最近一个净值日的单位净值; 历史不足返回 None"""
@@ -242,7 +243,8 @@ def _period_ret(db, w: WatchRecord, days: int):
     return (w.latest_nav / row.unit_nav - 1) * 100
 
 def _watch_full(db, w: WatchRecord):
-    return watch_out(w, _period_ret(db, w, 7), _period_ret(db, w, 30), _period_ret(db, w, 90))
+    return watch_out(w, _period_ret(db, w, 7), _period_ret(db, w, 30), _period_ret(db, w, 90),
+                     _period_ret(db, w, 180), _period_ret(db, w, 360))
 
 @app.get("/api/watch")
 def list_watch(user=Depends(current_user), db=Depends(get_db)):
@@ -268,12 +270,13 @@ WATCH_EXPORT_FIELDS = [
     ("sale_nav", "销售日净值"), ("latest_date", "最新净值日期"), ("latest_nav", "最新净值"),
     ("latest_cum_nav", "累计净值"), ("daily_pct", "日涨幅%"), ("week_ret_pct", "7天收益率%"),
     ("ret_30d", "30天收益率%"), ("ret_90d", "90天收益率%"),
+    ("ret_180d", "180天收益率%"), ("ret_360d", "360天收益率%"),
     ("ret_pct", "收益率%"), ("target_pct", "目标%"), ("status", "状态"),
     ("manager", "理财经理"), ("note", "备注"),
 ]
 STATUS_CN = {"tracking": "跟踪中", "hit": "已达目标", "warn_down": "回撤预警", "pending": "待对齐"}
 NAV_KEYS = {"sale_nav", "latest_nav", "latest_cum_nav"}
-PCT_KEYS = {"daily_pct", "week_ret_pct", "ret_7d", "ret_30d", "ret_90d", "ret_pct", "target_pct"}
+PCT_KEYS = {"daily_pct", "week_ret_pct", "ret_7d", "ret_30d", "ret_90d", "ret_180d", "ret_360d", "ret_pct", "target_pct"}
 CATEGORIES = {"偏债", "股债", "偏股", "定投"}
 
 @app.get("/api/watch/export")
@@ -315,7 +318,7 @@ def export_watch(format: str = "xlsx", cols: str = "", user=Depends(current_user
 h1{{font-size:20px}}p{{color:#666;font-size:13px}}table{{border-collapse:collapse;width:100%;font-size:13px}}
 th,td{{border:1px solid #d9d9de;padding:7px 10px;text-align:left;white-space:nowrap}}
 th{{background:#f2f2f7}}.up{{color:#d70015}}.down{{color:#0a8a3a}}</style></head><body>
-<h1>基金销售跟踪</h1><p>导出时间 {datetime.now().strftime("%Y-%m-%d %H:%M")} · 共 {len(rows)} 条 · 区间收益率=最新净值较7/30/90天前净值(滚动) · 内部研究与销售辅助, 不承诺收益</p>
+<h1>基金销售跟踪</h1><p>导出时间 {datetime.now().strftime("%Y-%m-%d %H:%M")} · 共 {len(rows)} 条 · 区间收益率=最新净值较7/30/90/180/360天前净值(滚动) · 内部研究与销售辅助, 不承诺收益</p>
 <table><tr>{head}</tr>{trs}</table></body></html>"""
         return Response(page, media_type="text/html; charset=utf-8",
                         headers={"Content-Disposition": f'attachment; filename="watch-export-{ts}.html"'})
