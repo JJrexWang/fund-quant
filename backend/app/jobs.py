@@ -68,9 +68,13 @@ def update_watchlist():
                 if not rec.target_pct:
                     rec.target_pct = 5.0
                 rec.status = "hit" if rec.ret_pct >= rec.target_pct else ("warn_down" if rec.ret_pct <= -5 else "tracking")
-                if not rec.fund_name:
-                    try: rec.fund_name = sources.em_fund_name(rec.fund_code)
-                    except Exception: pass
+                # 名称同步: 基金改名后自动跟随官方名(失败不影响净值更新)
+                try:
+                    official = sources.em_fund_name(rec.fund_code)
+                    if official and official != rec.fund_name:
+                        rec.fund_name = official
+                except Exception:
+                    pass
                 # 落历史
                 exist = db.query(NavHistory).filter_by(fund_code=rec.fund_code, date=ldate).first()
                 if not exist:
